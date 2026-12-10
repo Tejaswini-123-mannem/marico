@@ -5,6 +5,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from load_data import ROOT
+from purchase_history import EFFECTIVE_PURCHASE_HISTORY_SQL
+from stock_holds import EFFECTIVE_STOCK_SQL, ensure_stock_schema, utc_timestamp
 from tools import open_database
 
 
@@ -28,6 +30,8 @@ def build_pre_call_brief(
         raise ValueError("now must include a time zone")
     local_time = current.astimezone(IST).time()
     with open_database(database_path) as connection:
+        ensure_stock_schema(connection)
+        stock_now = {"session_id": "", "now": utc_timestamp(current)}
         retailer = connection.execute(
             """SELECT r.Retailer_Name, r.Distributor_ID, p.Preferred_Language,
                       p.Preferred_Calling_Window, p.Do_Not_Call_Flag,
@@ -57,16 +61,16 @@ def build_pre_call_brief(
         }
 
         history = connection.execute(
-            """SELECT h.SKU_ID, p.Product_Name, p.Pack_Size, p.Selling_Unit,
+            EFFECTIVE_PURCHASE_HISTORY_SQL + f"""
+               SELECT h.SKU_ID, p.Product_Name, p.Pack_Size, p.Selling_Unit,
                       p.MOQ_Units, h.Days_Since_Last_Order, h.Last_Order_Quantity_Units,
-                      h.Average_Monthly_Quantity_Units, i.Available_Stock_Units
-               FROM purchase_history h JOIN product_master p USING (SKU_ID)
+                      h.Average_Monthly_Quantity_Units, {EFFECTIVE_STOCK_SQL} AS Available_Stock_Units
+               FROM effective_purchase_history h JOIN product_master p USING (SKU_ID)
                JOIN distributor_inventory i USING (SKU_ID)
-               WHERE h.Retailer_ID = ? AND i.Distributor_ID = ?
-                 AND i.Available_Stock_Units >= p.MOQ_Units
+               WHERE i.Distributor_ID = :distributor_id
                ORDER BY h.Days_Since_Last_Order DESC, h.SKU_ID""",
-            (retailer_id, distributor_id),
-        )
+            stock_now | {"history_retailer_id": retailer_id, "distributor_id": distributor_id},
+        ).fetchall()
         for row in history:
             urgency = row["Days_Since_Last_Order"] / frequency
             if urgency < 0.8 or len(brief["replenishments"]) == 3:
@@ -86,20 +90,17 @@ def build_pre_call_brief(
                 })
 
         core_skus = {item["sku_id"] for item in brief["replenishments"]}
+        recent_skus = {row["SKU_ID"] for row in history if row["Days_Since_Last_Order"] <= frequency}
         opportunity = retailer["Cross_Sell_Opportunity"]
         for sku_id in CROSS_SELL_PRODUCTS.get(opportunity, ()):
-            if sku_id in core_skus:
+            if sku_id in core_skus or sku_id in recent_skus:
                 continue
             product = connection.execute(
-                """SELECT p.SKU_ID, p.Product_Name, p.Pack_Size
+                f"""SELECT p.SKU_ID, p.Product_Name, p.Pack_Size
                    FROM product_master p JOIN distributor_inventory i USING (SKU_ID)
-                   WHERE p.SKU_ID = ? AND i.Distributor_ID = ?
-                     AND i.Available_Stock_Units >= p.MOQ_Units
-                     AND NOT EXISTS (
-                         SELECT 1 FROM purchase_history h WHERE h.SKU_ID = p.SKU_ID
-                           AND h.Retailer_ID = ? AND h.Days_Since_Last_Order <= ?
-                     )""",
-                (sku_id, distributor_id, retailer_id, frequency),
+                   WHERE p.SKU_ID = :sku_id AND i.Distributor_ID = :distributor_id
+                     AND {EFFECTIVE_STOCK_SQL} >= p.MOQ_Units""",
+                stock_now | {"sku_id": sku_id, "distributor_id": distributor_id},
             ).fetchone()
             if product:
                 brief["cross_sell"] = {

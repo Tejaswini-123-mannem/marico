@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 
 from openpyxl import load_workbook
 
+from callback_queue import REQUEST_SCHEMA
 
 ROOT = Path(__file__).resolve().parent
 SOURCE_TABLES = {
@@ -95,8 +96,16 @@ CREATE TABLE callbacks (
     requested_time TEXT NOT NULL,
     reason TEXT NOT NULL,
     status TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    due_at TEXT,
+    claim_token TEXT,
+    lease_until TEXT,
+    next_attempt_at TEXT,
+    retry_count INTEGER NOT NULL DEFAULT 0
 );
+
+CREATE INDEX callbacks_due_idx ON callbacks(status, due_at, callback_id);
+CREATE INDEX callbacks_retailer_time_idx ON callbacks(retailer_id, due_at);
 
 CREATE TABLE escalations (
     ticket_id TEXT PRIMARY KEY NOT NULL,
@@ -105,7 +114,7 @@ CREATE TABLE escalations (
     summary TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
-"""
+""" + REQUEST_SCHEMA + ";"
 
 
 def load_sheet(connection, sheet, expected_count):

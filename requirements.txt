@@ -3,3 +3,6 @@ fastapi==0.165.2
 google-genai==2.34.0
 uvicorn==0.56.0
 websockets==16.1.1
+redis==7.4.1
+pytest==9.2.0
+httpx==0.29.0

@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Marico Call Simulator</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="masthead-inner">
+      <div class="identity"><span class="brand">Marico</span><span class="brand-context">General Trade</span></div>
+      <div class="connection" id="connection" role="status" data-state="idle">Ready to start</div>
+    </div>
+  </header>
+  <main>
+    <div class="page-heading">
+      <h1>Call simulator</h1>
+      <a href="#call-outcomes">View call outcomes</a>
+    </div>
+    <section id="daily-calls" class="panel daily-calls" aria-labelledby="daily-calls-heading">
+      <header class="daily-calls-header">
+        <div>
+          <h2 id="daily-calls-heading">Today’s calls</h2>
+          <time id="daily-calls-date" hidden></time>
+        </div>
+        <button id="daily-calls-refresh" type="button" aria-label="Refresh today's calls">Refresh</button>
+      </header>
+      <p id="daily-calls-status" class="empty" role="status">Loading today’s calls…</p>
+      <div id="daily-calls-list" class="daily-calls-list"></div>
+    </section>
+    <div class="workspace">
+      <section class="panel call" aria-labelledby="call-heading">
+        <header class="call-header">
+          <h2 id="call-heading" tabindex="-1">Outbound call</h2>
+          <div class="session-meta">
+            <p class="sound-status" id="audio-status" role="status">Microphone and speakers idle</p>
+            <p class="sound-status session-info" id="session-info" hidden></p>
+          </div>
+        </header>
+        <div class="call-content">
+          <div class="call-setup">
+            <div class="retailer-field">
+              <label for="retailer">Retailer <span class="retailer-label-note" aria-hidden="true">Manual selection</span></label>
+              <select id="retailer" disabled><option>Loading retailers…</option></select>
+            </div>
+            <div class="controls call-controls">
+              <button class="primary" id="start" disabled>Start outbound call</button>
+              <button id="end" disabled>End call</button>
+              <button id="no-answer" type="button" hidden>No answer</button>
+              <button id="mic" disabled aria-pressed="false">Enable mic</button>
+            </div>
+            <div class="retailer-meta">
+              <span class="dnd" id="dnd" hidden>DND BLOCKED</span>
+              <label class="override" id="override-label" hidden><input type="checkbox" id="override"> Demo override</label>
+            </div>
+            <p class="notice" id="notice" role="status" hidden></p>
+            <p class="receipt" id="callback-receipt" role="status" hidden></p>
+          </div>
+          <div class="conversation">
+            <h3>Transcript</h3>
+            <div id="transcript" class="transcript" role="log" aria-label="Call transcript" tabindex="0">
+              <p class="empty">Start a call to see the conversation here.</p>
+            </div>
+          </div>
+          <form id="text-form" class="composer">
+            <label for="text">Text fallback</label>
+            <div>
+              <input id="text" maxlength="2000" placeholder="Type as the retailer" autocomplete="off" disabled>
+              <button class="primary" id="send" disabled>Send</button>
+            </div>
+          </form>
+        </div>
+      </section>
+      <section class="brain" aria-labelledby="brain-heading">
+        <h2 id="brain-heading" class="sr-only">Agent brain</h2>
+        <section class="panel card" aria-labelledby="brief-heading">
+          <h3 id="brief-heading">Pre-call brief</h3>
+          <div id="brief"><p class="empty">Select a retailer to load their brief.</p></div>
+        </section>
+        <section class="panel card" aria-labelledby="cart-heading">
+          <h3 id="cart-heading">Order cart</h3>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Order cart items">
+            <table>
+              <thead><tr><th scope="col">SKU</th><th scope="col">Pack</th><th scope="col">Qty</th><th scope="col">Unit</th><th scope="col">Billing price</th><th scope="col">Line total</th></tr></thead>
+              <tbody id="cart"><tr><td colspan="6" class="empty">Cart is empty.</td></tr></tbody>
+            </table>
+          </div>
+          <div class="total"><span>Grand total</span><output id="total">₹0.00</output></div>
+          <section class="order-shortfalls" aria-labelledby="shortfall-heading">
+            <h4 id="shortfall-heading">Stock shortfalls</h4>
+            <div class="table-wrap shortfall-table" tabindex="0" role="region" aria-label="Stock shortfalls">
+              <table>
+                <thead><tr><th scope="col">Item</th><th scope="col">Unit</th><th scope="col">Requested</th><th scope="col">Available</th><th scope="col">Shortfall</th></tr></thead>
+                <tbody id="stock-shortfalls">
+                  <tr><td colspan="5" class="empty">No stock shortfalls recorded for this call.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+        <section class="panel card callbacks" aria-labelledby="callback-heading">
+          <div class="callback-toolbar">
+            <h3 id="callback-heading">Callbacks</h3>
+          </div>
+          <div class="auto-callback-mode">
+            <label for="auto-callback">
+              <input id="auto-callback" type="checkbox" aria-describedby="auto-callback-status" autocomplete="off">
+              Automatically start due callbacks
+            </label>
+            <p id="auto-callback-status" role="status">Keep this dashboard tab visible so callbacks can start.</p>
+          </div>
+          <label for="callback-search">Find a callback</label>
+          <input id="callback-search" type="search" placeholder="Search by retailer name, ID, or time" autocomplete="off">
+          <div id="callbacks"><p class="empty">Loading callbacks…</p></div>
+        </section>
+      </section>
+    </div>
+    <section class="panel call-outcomes" id="call-outcomes" aria-labelledby="outcomes-heading">
+      <h2 id="outcomes-heading">Call outcomes</h2>
+      <div class="outcome-tabs" id="outcome-tabs" role="tablist" aria-label="Call outcome types">
+        <button type="button" role="tab" id="outcome-tab-orders" data-outcome="orders" aria-controls="outcome-panel-orders" aria-selected="true">Confirmed orders</button>
+        <button type="button" role="tab" id="outcome-tab-callbacks" data-outcome="callbacks" aria-controls="outcome-panel-callbacks" aria-selected="false" tabindex="-1">Callbacks</button>
+        <button type="button" role="tab" id="outcome-tab-escalations" data-outcome="escalations" aria-controls="outcome-panel-escalations" aria-selected="false" tabindex="-1">Human escalations</button>
+      </div>
+      <section role="tabpanel" id="outcome-panel-orders" aria-labelledby="outcome-tab-orders" tabindex="0">
+        <p class="empty outcome-status" role="status">Loading confirmed orders…</p>
+        <div class="outcome-list"></div>
+        <button type="button" class="outcome-more" hidden>Load more</button>
+      </section>
+      <section role="tabpanel" id="outcome-panel-callbacks" aria-labelledby="outcome-tab-callbacks" tabindex="0" hidden>
+        <p class="empty outcome-status" role="status"></p>
+        <div class="outcome-list"></div>
+        <button type="button" class="outcome-more" hidden>Load more</button>
+      </section>
+      <section role="tabpanel" id="outcome-panel-escalations" aria-labelledby="outcome-tab-escalations" tabindex="0" hidden>
+        <p class="empty outcome-status" role="status"></p>
+        <div class="outcome-list"></div>
+        <button type="button" class="outcome-more" hidden>Load more</button>
+      </section>
+    </section>
+  </main>
+</body>
+</html>
