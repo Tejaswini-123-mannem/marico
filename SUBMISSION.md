@@ -1,38 +1,40 @@
-# Submission: AI General Trade Telecalling Agent
+# Submission for the AI General Trade Telecalling Agent
 
-Working prototype: see [README.md](README.md) to run it. All data is synthetic. Figures marked *assumption* are planning estimates, not measurements.
+The prototype runs in a browser with synthetic retailer data. The README covers a fresh SQLite seed, Gemini setup, and the interview demo. [Run the prototype](README.md)
+
+- Solution presentation [PDF](docs/Marico_Solution_Presentation.pdf) · [PowerPoint](docs/Marico_Solution_Presentation.pptx)
+- Scalability approach [PDF](docs/Marico_Scalability_Approach.pdf) · [PowerPoint](docs/Marico_Scalability_Approach.pptx)
 
 ## B. Architecture
 
 | Layer | Choice |
 | --- | --- |
 | Voice interface | Browser microphone, 16 kHz PCM over a FastAPI WebSocket (`/ws/call`) |
-| STT, LLM and TTS | Gemini Live: one streaming model for speech in, reasoning and speech out, with barge-in and language mirroring |
-| Conversation logic | System prompt plus Python tools; the model decides, tools validate |
-| Recommendation engine | `pre_call.py`: rule-based ranking from purchase history and stock |
-| Call planning | `call_planner.py`: who to call today and in which slot |
-| Data and integration | SQLite (prototype); structured order, callback and escalation records |
+| STT, LLM and TTS | Gemini Live streams speech input and output, with interruption and language mirroring |
+| Conversation logic | The model requests supervised actions through Python tools |
+| Recommendation engine | `pre_call.py` ranks replenishment using purchase history, confirmed purchases, and available stock |
+| Call planning | `call_planner.py` ranks the daily shortlist and samples outbound calling slots |
+| Data and integration | SQLite stores orders, callbacks, and escalation tickets. Optional Redis caches callback reads |
 
-The model never owns facts or state. Price, stock, MOQ, unit and cart live in tools, and an order is saved only after read-back and explicit confirmation, in one transaction that also deducts stock.
+Python tools enforce price, stock, minimum quantity, billing unit, cart state, and explicit confirmation after read-back. One SQLite transaction saves the order, deducts stock, and inserts a pending DMS outbox entry. The outbox is a local handoff record. A delivery adapter and distributor acknowledgements are production integration work.
 
-### Roadmap to 5 lakh outlets a day
-- 500,000 calls at about 3 minutes (*assumption*) is about 25,000 call-hours a day.
-- If calls fall in a 4-hour window, peak concurrency is about 6,000 streams. Each Python worker holds roughly 100 to 200 streams (*assumption, to be load tested*), so about 30 to 60 workers.
+### Capacity planning for 5 lakh retailers
 
-| Phase | Change |
+Use the rollout target of 5 lakh enrolled retailers to size the directory and campaign data. For a full-contact scenario, assume 500,000 attempts on one day, three minutes of occupied voice time per attempt, and a four-hour calling window. That is 25,000 stream-hours and **6,250 average concurrent streams during the window**. Adding 25% headroom gives a planning capacity of about **7,800 concurrent streams**. Load tests and real traffic determine peak demand, worker count, and carrier and model quotas.
+
+| Phase | Scope and delivery |
 | --- | --- |
-| 1 | PostgreSQL with failover, row-level stock reservations, idempotent order keys that survive reconnects |
-| 2 | Telephony (SIP/PSTN, 8 kHz) in place of the browser; sticky routing and graceful drain of voice workers on Kubernetes |
-| 3 | Campaign scheduler plus Kafka for call jobs and downstream order events to the distributor OMS |
-| 4 | Cost tiering: a cheaper STT, small LLM and TTS path for simple calls, the full live model for hard ones. Gemini quota and per-minute cost decide the business case, so measure before committing. |
+| Distributor pilot | Connect a telephony sandbox and one distributor system. Validate latency, order accuracy, stock reconciliation, and the retailer experience with native-speaker review |
+| State rollout | Move reservations and order idempotency to PostgreSQL with failover. Dispatch calls through a durable queue partitioned by distributor and scale voice workers with active stream and queue-depth signals |
+| Multi-region rollout | Route by geography and preferred language, validate each language before ramping, enforce local calling windows and DND, and measure model quota, carrier capacity, and cost per confirmed order |
 
 ## C. Business logic
 
-- **When to call:** only non-DND retailers, inside their calling window, with at least one stocked SKU at or past 0.8 of their purchase cycle. Callbacks come first. Within the window the planner picks the 30-minute slot with the best observed pickup rate (smoothed, used after 3 attempts). A retailer is not called twice in a day.
-- **What to recommend:** SKUs from their own history, sorted by urgency (days since last order divided by purchase frequency), top 3, only if the distributor has at least MOQ in stock.
-- **How much:** `min(stock, max(last order quantity, round(average monthly quantity)))`, and only if it meets MOQ.
-- **When to cross-sell or upsell:** only after a core item is agreed, once, and only for a SKU that is in stock and not bought within the retailer's cycle. A pack-size upsell follows the same rule.
-- **When to escalate:** complaints, a request for a human, a price dispute, or a question the tools cannot answer after one clarification. The agent logs a ticket, shares the ID and stops selling if the retailer declines a fresh order.
+- **When to call.** Planned outbound calls and due callbacks respect DND and preferred IST calling windows. The plan reserves room for callbacks and ranks ready entries by urgency, retailer value, callback priority, and stock availability. It skips outbound prospects with a pending callback, an active call, or an answered or unanswered attempt that day. For outbound calls, Thompson sampling chooses a 30-minute slot using the last 30 days of pickup history by retailer segment.
+- **What to recommend.** Rank SKUs from the retailer’s purchase history by days since last order divided by purchase frequency. Consider up to three SKUs at or above 0.8 of their purchase cycle when the distributor has enough available stock to reach the minimum quantity. Confirmed prototype orders update the effective purchase history.
+- **How much to recommend.** Take the greater of last order quantity and rounded average monthly quantity, capped at available stock. Offer the quantity when it meets the minimum.
+- **When to cross-sell or upsell.** After agreement on a core item, offer one eligible in-stock item the retailer has not purchased recently. Apply the same rule to a pack-size upsell.
+- **When to escalate.** Log a ticket for complaints, requests for a human, price disputes, or issues the tools cannot answer after clarification. Share the ticket ID after persistence and stop selling if the retailer declines a fresh order.
 
 ## D. Business impact (hypotheses to validate in a pilot)
 
@@ -57,7 +59,7 @@ The model never owns facts or state. Price, stock, MOQ, unit and cart live in to
 <!-- strategy-benchmark:start -->
 ### Strategy benchmark
 
-50-day replay over 20 seeded worlds, mean ± standard deviation. Synthetic world: assumed pickup curves, retailer intent and stock flow (see `strategy_sim.py`); read the ranking, not the absolute values.
+50-day replay over 20 seeded worlds, mean ± standard deviation. The simulation assumes pickup curves, retailer intent, and stock flow. Use the results to compare policies under those assumptions. [Simulation source](strategy_sim.py)
 
 | Policy | Connected pickup rate (%) | GMV per 100 attempted calls (₹) | Stockout-aborted rate (% of connected calls) | Callback SLA within ±10 min (%) | Attempts |
 | --- | --- | --- | --- | --- | --- |
@@ -67,9 +69,6 @@ The model never owns facts or state. Price, stock, MOQ, unit and cart live in to
 | Policy4_StockAware_ExpectedRev | 23.1 ± 3.4 | 73,266 ± 12,347 | 0.1 ± 0.2 | 94.8 ± 3.2 | 1125 |
 <!-- strategy-benchmark:end -->
 
-How to read it:
-- Policy 4 wins all four measures in every setting I tried (default, more capacity, tighter capacity, and a baseline sorted by urgency instead of retailer ID). The gap is many standard errors wide.
-- Policy 3 beats the baseline clearly on GMV per call and callback SLA. Its pickup gain is small (about 1 to 2 points), and it does **not** reduce stockout aborts. It never looks at distributor stock, which only Policy 4 does.
-- The callback SLA gap comes from one modelling choice: Policies 3 and 4 dial a callback at the requested minute, while Policies 1 and 2 dial on 30-minute ticks.
-- Assumed, not measured: segment pickup peaks, retailer order intent (25% to 60% by urgency), background reorders (8% a day once 1.3x overdue), 3 calls per slot and 8 new calls a day. Absolute figures are not calibrated; use the ranking.
-- Policy 2's pickup table is frozen after 15 days, my reading of "static historical". The baseline queue is Retailer_ID order.
+The stock-aware policy (Policy 4) led in pickup rate, GMV per 100 attempts, and fewest stockout aborts. Policy 3 led callback SLA by 0.1 percentage points. Both policies model callback dispatch in the requested minute. Policies 1 and 2 dispatch on 30-minute ticks, which contributes to the difference in callback SLA.
+
+The simulation assumes segment-specific pickup peaks, retailer order intent of 25% to 60% based on urgency, an 8% daily background reorder probability above 1.3 times the purchase cycle, three calls per slot, and eight new calls per day. Validate these assumptions with pilot data before forecasting outcomes.

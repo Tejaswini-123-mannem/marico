@@ -2,6 +2,13 @@
 
 A browser-based voice sales agent for the Marico placement take-home challenge. It uses synthetic retailer data to suggest replenishments, check distributor inventory, confirm orders, and schedule callbacks. The dashboard shows the transcript, pre-call brief, cart, stock shortfalls, human escalation tickets, and final OMS action records.
 
+## Submission materials
+
+| Deliverable | Files |
+| --- | --- |
+| Solution presentation | [PDF](docs/Marico_Solution_Presentation.pdf) · [PowerPoint](docs/Marico_Solution_Presentation.pptx) |
+| Scalability approach | [PDF](docs/Marico_Scalability_Approach.pdf) · [PowerPoint](docs/Marico_Scalability_Approach.pptx) |
+
 ## Run locally
 
 Use Python 3.12 and Chrome. Run these commands from the repository root.
@@ -12,17 +19,12 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-The server uses `marico.db` by default. If the file is missing, build it from the supplied workbook.
+Start each interview demo with a fresh SQLite database from the supplied workbook. This gives you empty order, callback, and escalation tables. The loader refuses to overwrite an existing file.
 
 ```bash
-python load_data.py
-```
-
-For a fresh interview demo, import into a separate file and point the server at it. The loader refuses to overwrite an existing file.
-
-```bash
-python load_data.py --database marico-demo.db
-export MARICO_DATABASE_PATH="$PWD/marico-demo.db"
+marico_demo_dir="$(mktemp -d)"
+export MARICO_DATABASE_PATH="$marico_demo_dir/marico.db"
+python load_data.py --database "$MARICO_DATABASE_PATH"
 ```
 
 Create an API key in Google AI Studio. Enter it in your local Bash terminal to keep it out of the repository and shell history. [Google AI Studio API Keys](https://aistudio.google.com/apikey)
@@ -36,10 +38,10 @@ python -m uvicorn main:app --host 127.0.0.1 --port 8000
 
 Open [the dashboard](http://127.0.0.1:8000/) and allow microphone access when prompted. Variables can also go in a git-ignored `.env` file: put the key in `GEMINI_API_KEY`. The Live model defaults to `gemini-4-live`; set `GEMINI_LIVE_MODEL` to another model name, or to `auto` to look up a Live-capable model for your key. Run `python smoke_live.py` to check that Gemini accepts the setup and answers a text greeting before you open the dashboard.
 
-For a run without a key, start the server with these variables unset. You can browse retailer briefs and run backend tests.
+For a key-free run, start the server with both key variables empty. The empty values take precedence over the corresponding `.env` entries. You can browse retailer briefs and run backend tests.
 
 ```bash
-env -u GEMINI_API_KEY -u GOOGLE_API_KEY python -m uvicorn main:app --host 127.0.0.1 --port 8000
+GEMINI_API_KEY= GOOGLE_API_KEY= python -m uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
 Starting a call or callback preview requires a key. **Text fallback** sends typed retailer messages through the active Gemini session.
@@ -69,9 +71,9 @@ One FastAPI worker can hold multiple WebSocket calls. For a process-level concur
 
 ## Today's calls
 
-The daily shortlist puts callbacks first and then selects retailers with overdue replenishment for products their distributor has in stock. Calling windows use IST. The default shortlist has up to 20 calls, and DND retailers stay out of it.
+The daily plan reserves capacity for scheduled callbacks and selects outbound candidates with overdue replenishment for products their distributor has in stock. It ranks ready entries by replenishment urgency, retailer value, callback priority, and stock availability. Calling windows use IST, and the plan excludes retailers marked DND. The default shortlist contains up to 20 entries.
 
-The app uses preferred calling windows until a retailer has enough call history. It then uses recorded pickup rates by time slot to recommend a time. In the browser simulator, the first recognized retailer speech or typed reply counts as an answer. Use **No answer** to record an unanswered call. Preview calls stay out of pickup history.
+Within each preferred calling window, the planner uses Thompson sampling over 30-minute slots. It updates pickup estimates with the previous 30 days of outbound attempts for the retailer's segment. In the browser simulator, the first recognized retailer speech or typed reply counts as an answer. Use **No answer** to record an unanswered call. Preview calls stay out of pickup history.
 
 The dashboard refreshes these lists when a scheduled time or calling slot changes, after a saved change in another tab of the same browser, or when you return to the dashboard. **Refresh** also checks for updates made on another device.
 
@@ -81,7 +83,7 @@ Unanswered or interrupted callbacks get up to two retries. The first waits at le
 
 ## How it works
 
-Browser audio or text goes through the FastAPI WebSocket to Gemini Live. The model requests actions through Python tools, and the backend validates and saves them to SQLite before sending action records to the dashboard. Redis optionally caches callback reads. Orders, callbacks, and escalation tickets stay in SQLite. Browser storage restores the latest transcript, cart view, stock shortfalls, and unsent draft after refresh. Refreshing closes the live call.
+Browser audio or text goes through the FastAPI WebSocket to Gemini Live. The model requests actions through Python tools, and the backend validates and saves them to SQLite before sending action records to the dashboard. Redis optionally caches callback reads. Confirmed orders also write a pending distributor management system (DMS) outbox entry in the same database transaction. Telephony, live distributor stock feeds, and DMS delivery are production integrations. Browser storage restores the latest transcript, cart view, stock shortfalls, and unsent draft after refresh. Refreshing closes the live call.
 
 | Area | Implementation |
 | --- | --- |
@@ -90,7 +92,7 @@ Browser audio or text goes through the FastAPI WebSocket to Gemini Live. The mod
 | Orders | Keeps each cart in its call session. Validates billing units, minimum order quantity, and distributor stock. After the current cart is read back, reply with a clear **Yes**, or type **Confirm order** if the transcript misses the reply. Cart changes require a new read-back and confirmation. Stock deduction and order persistence share one SQLite transaction. |
 | Stock shortfalls | Keeps the highest rejected quantity per SKU and the stock at the most recent failed check. A lower accepted quantity leaves the shortfall visible. |
 | Human escalations | Lists saved tickets with the retailer, category, issue summary, and ticket ID. |
-| One call per retailer | Every call takes a lock in the shared database before it connects. A second call to a retailer already on a call is refused, whichever instance, tab or path (manual, planned or callback) starts it. The lock lapses after 15 minutes if an instance crashes. There is no limit on live calls per distributor by default, because stock holds already stop two calls promising the same units. Set `MARICO_MAX_CALLS_PER_DISTRIBUTOR` to a positive number to cap live calls per distributor, whether planned, manual or callback. |
+| One live call per retailer | Planned calls, manual calls, and due callbacks take a shared database lock before they connect. The lease lasts 15 minutes. Stock holds prevent competing live calls from promising the same units. Set `MARICO_MAX_CALLS_PER_DISTRIBUTOR` to a positive number to enable a distributor-level call cap. |
 | Callbacks | Stores callback times in UTC and presents the agreed time in IST. An atomic claim prevents two sessions from starting the same callback. A claim lease allows recovery if a worker stops. |
 | Callback idempotency | Reuses the existing callback for the same retailer and time. Repeating the original request key returns the same callback ID and its current status, including after deletion. |
 | Browser preview | Loads the selected callback context into a fresh session. The practice cart checks live availability in memory and leaves real stock and reservations untouched. A follow-up can be saved under a new date and time. |
@@ -136,4 +138,4 @@ FastAPI serves the HTTP API reference at [`/docs`](http://127.0.0.1:8000/docs). 
 
 ## Production roadmap
 
-The current prototype coordinates workers on a single machine through SQLite. The next steps are a shared PostgreSQL database with failover, durable order-submission idempotency across reconnects, and a repeatable load test across app instances. Use the measured bottlenecks to decide how to scale voice workers with Kubernetes and deliver campaign jobs and downstream order events with Kafka. The challenge’s 5 lakh calls per day is a capacity-planning target for that architecture.
+The prototype coordinates workers on a single machine through SQLite. The next steps are a shared PostgreSQL database with failover, durable order-submission idempotency across reconnects, and a repeatable load test across app instances. The [scalability approach](docs/Marico_Scalability_Approach.pdf) distinguishes the target of 5 lakh enrolled retailers from a full-contact capacity scenario of one attempt per retailer per day.
