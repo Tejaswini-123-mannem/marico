@@ -2,6 +2,7 @@
 
 The prototype runs in a browser with synthetic retailer data. The README covers a fresh SQLite seed, Gemini setup, and the interview demo. [Run the prototype](README.md)
 
+- GitHub repository <https://github.com/Tejaswini-123-mannem/marico>
 - Solution presentation [PDF](docs/Marico_Solution_Presentation.pdf) · [PowerPoint](docs/Marico_Solution_Presentation.pptx)
 - Scalability approach [PDF](docs/Marico_Scalability_Approach.pdf) · [PowerPoint](docs/Marico_Scalability_Approach.pptx)
 

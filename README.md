@@ -6,6 +6,7 @@ A browser-based voice sales agent for the Marico placement take-home challenge. 
 
 | Deliverable | Files |
 | --- | --- |
+| GitHub repository | [https://github.com/Tejaswini-123-mannem/marico](https://github.com/Tejaswini-123-mannem/marico) |
 | Solution presentation | [PDF](docs/Marico_Solution_Presentation.pdf) · [PowerPoint](docs/Marico_Solution_Presentation.pptx) |
 | Scalability approach | [PDF](docs/Marico_Scalability_Approach.pdf) · [PowerPoint](docs/Marico_Scalability_Approach.pptx) |
 
